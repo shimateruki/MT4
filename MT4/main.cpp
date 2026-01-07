@@ -60,7 +60,7 @@ Matrix4x4 MakeIdentity4x4() {
 	return result;
 }
 
-// 軸回転行列関数 (既存の関数)
+// 軸回転行列関数 
 Matrix4x4 MakeRotateAxisAngle(const Vector3& axis, float angle) {
 	float c = cosf(angle);
 	float s = sinf(angle);
