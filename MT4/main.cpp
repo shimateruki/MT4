@@ -1,8 +1,10 @@
+#define NOMINMAX
 #include <Novice.h>
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 
-const char kWindowTitle[] = "MT4_01_04";
+const char kWindowTitle[] = "MT4_01_05";
 
 // ==========================================
 // 構造体定義
@@ -48,16 +50,10 @@ Quaternion Conjugate(const Quaternion& quaternion) {
 	return { -quaternion.x, -quaternion.y, -quaternion.z, quaternion.w };
 }
 
-// 座標変換 (ベクトル * 行列)
-Vector3 Transform(const Vector3& vector, const Matrix4x4& matrix) {
-	Vector3 result;
-	result.x = vector.x * matrix.m[0][0] + vector.y * matrix.m[1][0] + vector.z * matrix.m[2][0] + 1.0f * matrix.m[3][0];
-	result.y = vector.x * matrix.m[0][1] + vector.y * matrix.m[1][1] + vector.z * matrix.m[2][1] + 1.0f * matrix.m[3][1];
-	result.z = vector.x * matrix.m[0][2] + vector.y * matrix.m[1][2] + vector.z * matrix.m[2][2] + 1.0f * matrix.m[3][2];
-	return result;
+// Quaternionの内積
+float Dot(const Quaternion& q0, const Quaternion& q1) {
+	return q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w;
 }
-
-
 
 // 1. 任意軸回転を表すQuaternionの生成
 Quaternion MakeRotateAxisAngleQuaternion(const Vector3& axis, float angle) {
@@ -73,88 +69,47 @@ Quaternion MakeRotateAxisAngleQuaternion(const Vector3& axis, float angle) {
 	};
 }
 
-// 2. ベクトルをQuaternionで回転させた結果のベクトルを求める
-Vector3 RotateVector(const Vector3& vector, const Quaternion& quaternion) {
-	// 回転公式: q * v * q* (vはw=0のQuaternionとして扱う)
-	Quaternion vQ = { vector.x, vector.y, vector.z, 0.0f };
-	Quaternion conj = Conjugate(quaternion);
+// 2. 球面線形補間 (Slerp)
+Quaternion Slerp(const Quaternion& q0, const Quaternion& q1, float t) {
+	Quaternion q0_temp = q0;
+	float dot = Dot(q0_temp, q1);
 
-	Quaternion temp = Multiply(quaternion, vQ);
-	Quaternion resultQ = Multiply(temp, conj);
+	// 最短経路を通るための反転処理
+	if (dot < 0.0f) {
+		q0_temp = { -q0_temp.x, -q0_temp.y, -q0_temp.z, -q0_temp.w };
+		dot = -dot;
+	}
 
-	return { resultQ.x, resultQ.y, resultQ.z };
+	// なす角を求める
+	float theta = std::acos(std::min(1.0f, dot));
+
+	float scale0, scale1;
+	// 二つの回転が非常に近い場合は線形補間に切り替えて0除算を避ける
+	if (dot > 0.9995f) {
+		scale0 = 1.0f - t;
+		scale1 = t;
+	} else {
+		float sinTheta = std::sin(theta);
+		scale0 = std::sin((1.0f - t) * theta) / sinTheta;
+		scale1 = std::sin(t * theta) / sinTheta;
+	}
+
+	return {
+		scale0 * q0_temp.x + scale1 * q1.x,
+		scale0 * q0_temp.y + scale1 * q1.y,
+		scale0 * q0_temp.z + scale1 * q1.z,
+		scale0 * q0_temp.w + scale1 * q1.w
+	};
 }
-
-// 3. Quaternionから回転行列を求める
-Matrix4x4 MakeRotateMatrix(const Quaternion& q) {
-	Matrix4x4 result;
-
-	float xx = q.x * q.x;
-	float yy = q.y * q.y;
-	float zz = q.z * q.z;
-	float xy = q.x * q.y;
-	float xz = q.x * q.z;
-	float yz = q.y * q.z;
-	float wx = q.w * q.x;
-	float wy = q.w * q.y;
-	float wz = q.w * q.z;
-
-	// 1行目
-	result.m[0][0] = 1.0f - 2.0f * (yy + zz);
-	result.m[0][1] = 2.0f * (xy + wz);
-	result.m[0][2] = 2.0f * (xz - wy);
-	result.m[0][3] = 0.0f;
-
-	// 2行目
-	result.m[1][0] = 2.0f * (xy - wz);
-	result.m[1][1] = 1.0f - 2.0f * (xx + zz);
-	result.m[1][2] = 2.0f * (yz + wx);
-	result.m[1][3] = 0.0f;
-
-	// 3行目
-	result.m[2][0] = 2.0f * (xz + wy);
-	result.m[2][1] = 2.0f * (yz - wx);
-	result.m[2][2] = 1.0f - 2.0f * (xx + yy);
-	result.m[2][3] = 0.0f;
-
-	// 4行目
-	result.m[3][0] = 0.0f;
-	result.m[3][1] = 0.0f;
-	result.m[3][2] = 0.0f;
-	result.m[3][3] = 1.0f;
-
-	return result;
-}
-
 
 // ==========================================
 // デバッグ表示関数
 // ==========================================
 static const int kRowHeight = 20;
-static const int kColumnWidth = 60;
 
 void QuaternionScreenPrintf(int x, int y, const Quaternion& q, const char* label) {
 	Novice::ScreenPrintf(x, y, "%6.2f  %6.2f  %6.2f  %6.2f  : %s",
 		q.x, q.y, q.z, q.w, label);
-}
-
-void VectorScreenPrintf(int x, int y, const Vector3& v, const char* label) {
-	Novice::ScreenPrintf(x, y, "%6.2f  %6.2f  %6.2f          : %s",
-		v.x, v.y, v.z, label);
-}
-
-void MatrixScreenPrintf(int x, int y, const Matrix4x4& matrix, const char* label) {
-	Novice::ScreenPrintf(x, y, "%s", label);
-	for (int row = 0; row < 4; ++row) {
-		for (int column = 0; column < 4; ++column) {
-			Novice::ScreenPrintf(
-				x + column * kColumnWidth,
-				y + (row + 1) * kRowHeight,
-				"%6.3f",
-				matrix.m[row][column]
-			);
-		}
-	}
 }
 
 // ==========================================
@@ -176,16 +131,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		/// ↓更新処理ここから
 		///
 
-		Quaternion rotation = MakeRotateAxisAngleQuaternion(
-			Normalize({ 1.0f, 0.4f, -0.2f }), 0.45f
-		);
+		// スライドの「実行結果例」と同じパラメータ
+		Quaternion rotation0 = MakeRotateAxisAngleQuaternion({ 0.71f, 0.71f, 0.0f }, 0.3f);
+		Quaternion rotation1 = MakeRotateAxisAngleQuaternion({ 0.71f, 0.0f, 0.71f }, 3.141592f);
 
-		Vector3 pointY = { 2.1f, -0.9f, 1.3f };
-
-		Matrix4x4 rotateMatrix = MakeRotateMatrix(rotation);
-
-		Vector3 rotateByQuaternion = RotateVector(pointY, rotation);
-		Vector3 rotateByMatrix = Transform(pointY, rotateMatrix);
+		// 指定された各時間(t)での補間結果
+		Quaternion interpolate0 = Slerp(rotation0, rotation1, 0.0f);
+		Quaternion interpolate1 = Slerp(rotation0, rotation1, 0.3f);
+		Quaternion interpolate2 = Slerp(rotation0, rotation1, 0.5f);
+		Quaternion interpolate3 = Slerp(rotation0, rotation1, 0.7f);
+		Quaternion interpolate4 = Slerp(rotation0, rotation1, 1.0f);
 
 		///
 		/// ↑更新処理ここまで
@@ -195,10 +150,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		/// ↓描画処理ここから
 		///
 
-		QuaternionScreenPrintf(0, kRowHeight * 0, rotation, "rotation");
-		MatrixScreenPrintf(0, kRowHeight * 1, rotateMatrix, "rotateMatrix");
-		VectorScreenPrintf(0, kRowHeight * 6, rotateByQuaternion, "rotateByQuaternion");
-		VectorScreenPrintf(0, kRowHeight * 7, rotateByMatrix, "rotateByMatrix");
+		QuaternionScreenPrintf(0, kRowHeight * 0, interpolate0, "interpolate0, Slerp(q0, q1, 0.0f)");
+		QuaternionScreenPrintf(0, kRowHeight * 1, interpolate1, "interpolate1, Slerp(q0, q1, 0.3f)");
+		QuaternionScreenPrintf(0, kRowHeight * 2, interpolate2, "interpolate2, Slerp(q0, q1, 0.5f)");
+		QuaternionScreenPrintf(0, kRowHeight * 3, interpolate3, "interpolate3, Slerp(q0, q1, 0.7f)");
+		QuaternionScreenPrintf(0, kRowHeight * 4, interpolate4, "interpolate4, Slerp(q0, q1, 1.0f)");
 
 		///
 		/// ↑描画処理ここまで
